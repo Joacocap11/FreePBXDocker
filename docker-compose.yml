@@ -1,0 +1,72 @@
+name: freepbx-docker
+
+services:
+  mariadb:
+    image: mariadb:10.11.14
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Montevideo}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-asterisk}
+      MYSQL_CDR_DATABASE: ${MYSQL_CDR_DATABASE:-asteriskcdrdb}
+      MYSQL_USER: ${MYSQL_USER:-asterisk}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Copiá .env.example a .env y configurá MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Copiá .env.example a .env y configurá MYSQL_ROOT_PASSWORD}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./docker/mariadb/init-databases.sh:/docker-entrypoint-initdb.d/10-freepbx-databases.sh:ro
+    networks:
+      - freepbx-network
+    healthcheck:
+      test: ["CMD-SHELL", "mariadb-admin ping --host=127.0.0.1 --user=root --password=\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  freepbx:
+    platform: ${FREEPBX_PLATFORM:-linux/amd64}
+    build:
+      context: ./docker/freepbx
+      args:
+        FREEPBX_IMAGE: escomputers/freepbx:17-nofail2ban@sha256:34e65b7a0a02ad9da67315c12bcfd0368a89c3f6d185abf498ae8a48687f0daa
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Montevideo}
+      DB_HOST: mariadb
+      DB_NAME: ${MYSQL_DATABASE:-asterisk}
+      DB_CDR_NAME: ${MYSQL_CDR_DATABASE:-asteriskcdrdb}
+      DB_USER: ${MYSQL_USER:-asterisk}
+      DB_PASS: ${MYSQL_PASSWORD:?Copiá .env.example a .env y configurá MYSQL_PASSWORD}
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    ports:
+      - "${FREEPBX_HTTP_PORT:-8080}:80/tcp"
+      - "${FREEPBX_HTTPS_PORT:-8443}:443/tcp"
+      - "${PJSIP_PORT:-5060}:5060/udp"
+      - "${PJSIP_PORT:-5060}:5060/tcp"
+      - "${RTP_PORT_START:-10000}-${RTP_PORT_END:-10100}:${RTP_PORT_START:-10000}-${RTP_PORT_END:-10100}/udp"
+    volumes:
+      - freepbx_etc:/etc
+      - freepbx_var:/var
+    networks:
+      - freepbx-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error http://127.0.0.1/admin/config.php >/dev/null && asterisk -rx 'core show version' >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 5m
+    stop_grace_period: 60s
+
+networks:
+  freepbx-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${FREEPBX_DOCKER_SUBNET:-172.30.0.0/24}
+
+volumes:
+  mariadb_data:
+  freepbx_etc:
+  freepbx_var:

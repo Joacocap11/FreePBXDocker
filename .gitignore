@@ -1,0 +1,7 @@
+.env
+*.log
+.DS_Store
+
+# Datos locales opcionales; la configuración normal usa volúmenes nombrados.
+data/*
+!data/.gitkeep
